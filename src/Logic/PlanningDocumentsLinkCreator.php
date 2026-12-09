@@ -76,10 +76,16 @@ class PlanningDocumentsLinkCreator
                 continue;
             }
             if ($element->getCategory() === ElementsInterface::ELEMENT_CATEGORIES['file']) {
-                $planningDocumentsFromFiles = $this->handleCategoryFile($element, $procedure->getId(), $procedure->getCustomer());
+                $planningDocumentsFromFiles = array_merge(
+                    $planningDocumentsFromFiles,
+                    $this->handleCategoryFile($element, $procedure->getId(), $procedure->getCustomer())
+                );
             }
             if ($element->getCategory() === ElementsInterface::ELEMENT_CATEGORIES['paragraph']) {
-                $planningDocumentsFromParagraphs = $this->handleCategoryParagraph($element, $procedure->getId(), $procedure->getCustomer());
+                $planningDocumentsFromParagraphs = array_merge(
+                    $planningDocumentsFromParagraphs,
+                    $this->handleCategoryParagraph($element, $procedure->getId(), $procedure->getCustomer())
+                );
             }
         }
 
@@ -93,6 +99,7 @@ class PlanningDocumentsLinkCreator
         $planningDocuments = [];
         // a new single doc was added
         if (array_key_exists($procedureId, $this->newSingleDocuments)
+            && $this->newSingleDocuments[$procedureId]->getElement()?->getId() === $element->getId()
             && '' !== $this->newSingleDocuments[$procedureId]->getDocument()) {
             $planningDocuments[] = $this->createLinkForSingleDoc(
                 $element->getTitle(),
