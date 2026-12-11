@@ -60,6 +60,7 @@ class XBeteiligungProcedureChanged
         $this->handleProcedureSettingsUpdates();
         $this->handleProcedureUpdates();
         $this->handleElementsUpdates();
+        $this->handleElementOrganisationChanges();
         $this->handleSingleDocumentsInsertions();
         $this->handleSingleDocumentsDeletions();
         $this->handleSingleDocumentsUpdates();
@@ -122,6 +123,27 @@ class XBeteiligungProcedureChanged
             }
             $changeSet = $this->unitOfWork->getEntityChangeSet($elements);
             $this->addUniqueRelevantProcedure($changeSet, $elements->getProcedure());
+        }
+    }
+
+    /**
+     * Changing the institutions a category is restricted to only changes the collection, not the element itself.
+     */
+    private function handleElementOrganisationChanges(): void
+    {
+        $collections = [
+            ...$this->unitOfWork->getScheduledCollectionUpdates(),
+            ...$this->unitOfWork->getScheduledCollectionDeletions(),
+        ];
+
+        foreach ($collections as $collection) {
+            $element = $collection->getOwner();
+            if (!$element instanceof ElementsInterface
+                || 'organisations' !== $collection->getMapping()->fieldName
+                || $element->getProcedure()->getMaster()) {
+                continue;
+            }
+            $this->addUniqueRelevantProcedure(['organisations' => ''], $element->getProcedure());
         }
     }
 

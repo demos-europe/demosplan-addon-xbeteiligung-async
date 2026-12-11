@@ -34,11 +34,13 @@ use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\MetadatenAn
  *   are therefore not visible in the database; XBeteiligungProcedureChanged reports new, updated and deleted
  *   single documents via the add*() methods, and they are merged into what is read from the procedure.
  * - Every message carries the complete list, not only the changes: all visible documents of all enabled
- *   categories of type "file" and "paragraph". Other category types are never sent.
+ *   categories of type "file" and "paragraph" that are not restricted to institutions. Other category types are never sent.
  * - Only links are sent (file download URL or public paragraph page), never the files themselves.
  */
 class PlanningDocumentsLinkCreator
 {
+    private const PUBLIC_ACCESS_PERMISSION = 'feature_admin_element_public_access';
+
     /** @var array<string, SingleDocumentInterface> $newSingleDocuments */
     private array $newSingleDocuments = [];
     /** @var array<string, SingleDocumentInterface> $updatedSingleDocuments */
@@ -83,7 +85,7 @@ class PlanningDocumentsLinkCreator
         $elements = $procedure->getElements();
         // Collect the links of ALL enabled categories: append to the lists, never overwrite them.
         foreach ($elements as $element) {
-            if (!$element->getEnabled()) {
+            if (!$element->getEnabled() || !$this->isVisibleToPublic($element)) {
                 continue;
             }
             if ($element->getCategory() === ElementsInterface::ELEMENT_CATEGORIES['file']) {
@@ -103,6 +105,15 @@ class PlanningDocumentsLinkCreator
         $planningDocuments = array_merge($planningDocumentsFromFiles, $planningDocumentsFromParagraphs);
 
         return 0 < count($planningDocuments) ? $planningDocuments : null;
+    }
+
+    /**
+     * Messages go to the public portal, so categories restricted to certain institutions must never be sent.
+     */
+    private function isVisibleToPublic(ElementsInterface $element): bool
+    {
+        return $element->getOrganisations()->isEmpty()
+            && $element->hasPermission(self::PUBLIC_ACCESS_PERMISSION);
     }
 
     private function handleCategoryFile(ElementsInterface $element, string $procedureId, ?CustomerInterface $customer): array
