@@ -149,6 +149,25 @@ class PlanningDocumentsLinkCreatorTest extends TestCase
         self::assertSame('Gutachten', $documents[0]->getAnlageart()->getName());
     }
 
+    public function testNewDocumentIsListedOnceWhenTheCategoryAlreadyContainsIt(): void
+    {
+        $element = $this->createFileElement('Gutachten', ['existing.pdf', 'new.pdf']);
+        $element->method('getId')->willReturn('element-1');
+        $newDocument = $this->createMock(SingleDocumentInterface::class);
+        $newDocument->method('getId')->willReturn('id-new.pdf');
+        $newDocument->method('getDocument')->willReturn('new.pdf');
+        $newDocument->method('getElement')->willReturn($element);
+
+        $sut = $this->createSut($this->createFileService());
+        $sut->addNewSingleDocument('proc-1', $newDocument);
+        $documents = $sut->getPlanningDocuments($this->createProcedure($element));
+
+        self::assertEqualsCanonicalizing(
+            ['existing.pdf', 'new.pdf'],
+            array_map(static fn ($d) => $d->getBezeichnung(), $documents)
+        );
+    }
+
     public function testLinksOfAllEnabledParagraphCategoriesAreIncluded(): void
     {
         $this->paragraphService->method('getParaDocumentObjectList')->willReturn([new \stdClass()]);

@@ -27,6 +27,16 @@ use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\AnhangOderV
 use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\CodeVerfahrensunterlagetypType;
 use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\MetadatenAnlageType;
 
+/**
+ * Builds the "Anlagen" (links to planning documents) of outgoing procedure messages.
+ *
+ * - Called while the message is created inside Doctrine's onFlush, i.e. before the database write. Pending changes
+ *   are therefore not visible in the database; XBeteiligungProcedureChanged reports new, updated and deleted
+ *   single documents via the add*() methods, and they are merged into what is read from the procedure.
+ * - Every message carries the complete list, not only the changes: all visible documents of all enabled
+ *   categories of type "file" and "paragraph". Other category types are never sent.
+ * - Only links are sent (file download URL or public paragraph page), never the files themselves.
+ */
 class PlanningDocumentsLinkCreator
 {
     /** @var array<string, SingleDocumentInterface> $newSingleDocuments */
@@ -71,6 +81,7 @@ class PlanningDocumentsLinkCreator
         $planningDocumentsFromFiles = [];
         $planningDocumentsFromParagraphs = [];
         $elements = $procedure->getElements();
+        // Collect the links of ALL enabled categories: append to the lists, never overwrite them.
         foreach ($elements as $element) {
             if (!$element->getEnabled()) {
                 continue;
@@ -97,6 +108,7 @@ class PlanningDocumentsLinkCreator
     private function handleCategoryFile(ElementsInterface $element, string $procedureId, ?CustomerInterface $customer): array
     {
         $planningDocuments = [];
+        $addedNewDocumentId = null;
         // a new single doc was added
         if (array_key_exists($procedureId, $this->newSingleDocuments)
             && $this->newSingleDocuments[$procedureId]->getElement()?->getId() === $element->getId()
@@ -107,12 +119,18 @@ class PlanningDocumentsLinkCreator
                 $procedureId,
                 $customer
             );
+            $addedNewDocumentId = $this->newSingleDocuments[$procedureId]->getId();
         }
         if (0 === count($element->getDocuments())) {
             return $planningDocuments;
         }
 
         foreach($element->getDocuments() as $singleDocument) {
+            // the new single doc was already added above, the element's collection may contain it as well
+            if (null !== $addedNewDocumentId && $addedNewDocumentId === $singleDocument->getId()) {
+                continue;
+            }
+
             // a single doc was updated
             if (array_key_exists($procedureId, $this->updatedSingleDocuments)
                 && $this->updatedSingleDocuments[$procedureId]->getVisible()
