@@ -154,6 +154,8 @@ class XBeteiligungProcedureChanged
 
     /**
      * Changing the institutions a category is restricted to only changes the collection, not the element itself.
+     * Not checked with isVisibleToPublic(): that looks at the state after the change, but adding an institution to a
+     * public category must still create the message that removes it. Only a non-public permission can be skipped.
      */
     private function handleElementOrganisationChanges(): void
     {
@@ -167,6 +169,7 @@ class XBeteiligungProcedureChanged
             if (!$element instanceof ElementsInterface
                 || 'organisations' !== $collection->getMapping()->fieldName
                 || !$element->getEnabled()
+                || !$this->xBeteiligungService->getPlanningDocumentsLinkCreator()->hasPublicPermission($element)
                 || $element->getProcedure()->getMaster()) {
                 continue;
             }

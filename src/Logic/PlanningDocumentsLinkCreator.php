@@ -119,8 +119,15 @@ class PlanningDocumentsLinkCreator
     public function isVisibleToPublic(ElementsInterface $element): bool
     {
         // the permission is a plain string check, the institutions are loaded from the database: check it last
-        return $element->hasPermission(self::PUBLIC_ACCESS_PERMISSION)
-            && $element->getOrganisations()->isEmpty();
+        return $this->hasPublicPermission($element) && $element->getOrganisations()->isEmpty();
+    }
+
+    /**
+     * A category with a non-public permission is never sent, whatever institutions are assigned to it.
+     */
+    public function hasPublicPermission(ElementsInterface $element): bool
+    {
+        return $element->hasPermission(self::PUBLIC_ACCESS_PERMISSION);
     }
 
     private function handleCategoryFile(ElementsInterface $element, string $procedureId, ?CustomerInterface $customer): array
