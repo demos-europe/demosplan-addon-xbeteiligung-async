@@ -60,6 +60,7 @@ class XBeteiligungProcedureChanged
         $this->handleProcedureSettingsUpdates();
         $this->handleProcedureUpdates();
         $this->handleElementsUpdates();
+        $this->handleElementOrganisationChanges();
         $this->handleSingleDocumentsInsertions();
         $this->handleSingleDocumentsDeletions();
         $this->handleSingleDocumentsUpdates();
@@ -113,6 +114,9 @@ class XBeteiligungProcedureChanged
             if ($elements->getProcedure()->getMaster()) {
                 continue;
             }
+            if ($this->isRestrictedCategoryWithUnchangedRestriction($elements)) {
+                continue;
+            }
             if (!$elements->getEnabled()) {
                 $changeSet = $this->unitOfWork->getEntityChangeSet($elements);
                 if (isset($changeSet['enabled']) && false === $changeSet['enabled'][1]) {
@@ -125,6 +129,54 @@ class XBeteiligungProcedureChanged
         }
     }
 
+    /**
+     * Only enabled categories without institution restriction are sent, changes in other categories need no message.
+     */
+    private function isSentCategory(ElementsInterface $element): bool
+    {
+        return $element->getEnabled() && $this->isVisibleToPublic($element);
+    }
+
+    /**
+     * A restricted category is never sent, so only a change of its permission needs a message.
+     * Changes of its institutions are handled in handleElementOrganisationChanges().
+     */
+    private function isRestrictedCategoryWithUnchangedRestriction(ElementsInterface $element): bool
+    {
+        return !array_key_exists('permission', $this->unitOfWork->getEntityChangeSet($element))
+            && !$this->isVisibleToPublic($element);
+    }
+
+    private function isVisibleToPublic(ElementsInterface $element): bool
+    {
+        return $this->xBeteiligungService->getPlanningDocumentsLinkCreator()->isVisibleToPublic($element);
+    }
+
+    /**
+     * Changing the institutions a category is restricted to only changes the collection, not the element itself.
+     * Not checked with isVisibleToPublic(): that looks at the state after the change, but adding an institution to a
+     * public category must still create the message that removes it. Only a non-public permission can be skipped.
+     */
+    private function handleElementOrganisationChanges(): void
+    {
+        $collections = [
+            ...$this->unitOfWork->getScheduledCollectionUpdates(),
+            ...$this->unitOfWork->getScheduledCollectionDeletions(),
+        ];
+
+        foreach ($collections as $collection) {
+            $element = $collection->getOwner();
+            if (!$element instanceof ElementsInterface
+                || 'organisations' !== $collection->getMapping()->fieldName
+                || !$element->getEnabled()
+                || !$this->xBeteiligungService->getPlanningDocumentsLinkCreator()->hasPublicPermission($element)
+                || $element->getProcedure()->getMaster()) {
+                continue;
+            }
+            $this->addUniqueRelevantProcedure(['organisations' => ''], $element->getProcedure());
+        }
+    }
+
     private function handleSingleDocumentsInsertions(): void
     {
         /** @var SingleDocumentInterface[] $singleDocumentsToInsert */
@@ -132,7 +184,7 @@ class XBeteiligungProcedureChanged
 
         foreach ($singleDocumentsToInsert as $singleDocument) {
             $procedure = $singleDocument->getProcedure();
-            if ($procedure->getMaster() || !$singleDocument->getElement()->getEnabled()) {
+            if ($procedure->getMaster() || !$this->isSentCategory($singleDocument->getElement())) {
                 continue;
             }
             $this->xBeteiligungService->getPlanningDocumentsLinkCreator()
@@ -147,7 +199,7 @@ class XBeteiligungProcedureChanged
         $singleDocumentsToDelete = $this->getDeleted(SingleDocumentInterface::class);
 
         foreach ($singleDocumentsToDelete as $singleDocument) {
-            if (!$singleDocument->getElement()->getEnabled() || $singleDocument->getProcedure()->getMaster()) {
+            if (!$this->isSentCategory($singleDocument->getElement()) || $singleDocument->getProcedure()->getMaster()) {
                 continue;
             }
             $this->xBeteiligungService->getPlanningDocumentsLinkCreator()
@@ -162,7 +214,7 @@ class XBeteiligungProcedureChanged
         $singleDocumentsToUpdate = $this->getUpdated(SingleDocumentInterface::class);
 
         foreach ($singleDocumentsToUpdate as $singleDocument) {
-            if (!$singleDocument->getElement()->getEnabled() || $singleDocument->getProcedure()->getMaster()) {
+            if (!$this->isSentCategory($singleDocument->getElement()) || $singleDocument->getProcedure()->getMaster()) {
                 continue;
             }
             if (!$singleDocument->getVisible()) {
