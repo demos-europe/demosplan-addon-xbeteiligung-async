@@ -116,7 +116,7 @@ class PlanningDocumentsLinkCreator
     /**
      * Messages go to the public portal, so categories restricted to certain institutions must never be sent.
      */
-    private function isVisibleToPublic(ElementsInterface $element): bool
+    public function isVisibleToPublic(ElementsInterface $element): bool
     {
         // the permission is a plain string check, the institutions are loaded from the database: check it last
         return $element->hasPermission(self::PUBLIC_ACCESS_PERMISSION)
