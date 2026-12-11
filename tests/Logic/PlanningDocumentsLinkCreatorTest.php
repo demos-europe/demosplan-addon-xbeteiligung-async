@@ -69,6 +69,7 @@ class PlanningDocumentsLinkCreatorTest extends TestCase
 
     public function testParagraphLinkIsGeneratedForCustomerOfProcedure(): void
     {
+        $this->paragraphService->method('getParaDocumentObjectList')->willReturn([new \stdClass()]);
         $element = $this->createElement(ElementsInterface::ELEMENT_CATEGORIES['paragraph']);
         $element->method('getId')->willReturn('element-1');
         $element->method('getFile')->willReturn('');
@@ -92,27 +93,151 @@ class PlanningDocumentsLinkCreatorTest extends TestCase
         );
     }
 
+    public function testNoParagraphLinkIsGeneratedForCategoryWithoutParagraphs(): void
+    {
+        $this->paragraphService->method('getParaDocumentObjectList')->willReturn([]);
+        $element = $this->createElement(ElementsInterface::ELEMENT_CATEGORIES['paragraph']);
+        $element->method('getId')->willReturn('element-1');
+        $element->method('getFile')->willReturn('');
+
+        $documents = $this->createSut($this->createFileService())
+            ->getPlanningDocuments($this->createProcedure($element));
+
+        self::assertNull($documents);
+    }
+
+    public function testOnlyTheFileIsSentForParagraphCategoryWithoutParagraphs(): void
+    {
+        $this->paragraphService->method('getParaDocumentObjectList')->willReturn([]);
+        $element = $this->createElement(ElementsInterface::ELEMENT_CATEGORIES['paragraph']);
+        $element->method('getId')->willReturn('element-1');
+        $element->method('getFile')->willReturn('attachment.pdf');
+
+        $documents = $this->createSut($this->createFileService())
+            ->getPlanningDocuments($this->createProcedure($element));
+
+        self::assertCount(1, $documents);
+        self::assertSame('attachment.pdf', $documents[0]->getBezeichnung());
+    }
+
+    public function testDocumentsOfAllEnabledFileCategoriesAreIncluded(): void
+    {
+        $documents = $this->createSut($this->createFileService())->getPlanningDocuments($this->createProcedure(
+            $this->createFileElement('Begruendung', ['a.pdf', 'b.pdf']),
+            $this->createFileElement('Gutachten', ['c.pdf']),
+            $this->createFileElement('Leer', []),
+        ));
+
+        self::assertSame(['a.pdf', 'b.pdf', 'c.pdf'], array_map(static fn ($d) => $d->getBezeichnung(), $documents));
+    }
+
+    public function testNewDocumentIsListedOnceUnderItsOwnCategory(): void
+    {
+        $first = $this->createFileElement('Begruendung', []);
+        $second = $this->createFileElement('Gutachten', []);
+        $first->method('getId')->willReturn('element-1');
+        $second->method('getId')->willReturn('element-2');
+        $newDocument = $this->createMock(SingleDocumentInterface::class);
+        $newDocument->method('getDocument')->willReturn('new.pdf');
+        $newDocument->method('getElement')->willReturn($second);
+
+        $sut = $this->createSut($this->createFileService());
+        $sut->addNewSingleDocument('proc-1', $newDocument);
+        $documents = $sut->getPlanningDocuments($this->createProcedure($first, $second));
+
+        self::assertCount(1, $documents);
+        self::assertSame('Gutachten', $documents[0]->getAnlageart()->getName());
+    }
+
+    public function testNewDocumentIsListedOnceWhenTheCategoryAlreadyContainsIt(): void
+    {
+        $element = $this->createFileElement('Gutachten', ['existing.pdf', 'new.pdf']);
+        $element->method('getId')->willReturn('element-1');
+        $newDocument = $this->createMock(SingleDocumentInterface::class);
+        $newDocument->method('getId')->willReturn('id-new.pdf');
+        $newDocument->method('getDocument')->willReturn('new.pdf');
+        $newDocument->method('getElement')->willReturn($element);
+
+        $sut = $this->createSut($this->createFileService());
+        $sut->addNewSingleDocument('proc-1', $newDocument);
+        $documents = $sut->getPlanningDocuments($this->createProcedure($element));
+
+        self::assertEqualsCanonicalizing(
+            ['existing.pdf', 'new.pdf'],
+            array_map(static fn ($d) => $d->getBezeichnung(), $documents)
+        );
+    }
+
+    public function testLinksOfAllEnabledParagraphCategoriesAreIncluded(): void
+    {
+        $this->paragraphService->method('getParaDocumentObjectList')->willReturn([new \stdClass()]);
+        $elements = [];
+        foreach (['p1', 'p2'] as $id) {
+            $element = $this->createElement(ElementsInterface::ELEMENT_CATEGORIES['paragraph']);
+            $element->method('getId')->willReturn($id);
+            $element->method('getFile')->willReturn('');
+            $elements[] = $element;
+        }
+
+        $documents = $this->createSut($this->createMock(FileServiceInterface::class))
+            ->getPlanningDocuments($this->createProcedure(...$elements));
+
+        self::assertCount(2, $documents);
+    }
+
+    private function createFileService(): FileServiceInterface|MockObject
+    {
+        $fileService = $this->createMock(FileServiceWithFileInfo::class);
+        $fileService->method('getFileInfoFromFileString')->willReturnCallback(function (string $name) {
+            $info = $this->createMock(FileInfoWithGetters::class);
+            $info->method('getHash')->willReturn('hash-'.$name);
+            $info->method('getFileName')->willReturn($name);
+            $info->method('getContentType')->willReturn('application/pdf');
+
+            return $info;
+        });
+
+        return $fileService;
+    }
+
+    /** @param string[] $documentNames */
+    private function createFileElement(string $title, array $documentNames): ElementsInterface|MockObject
+    {
+        $documents = array_map(function (string $name) {
+            $document = $this->createMock(SingleDocumentInterface::class);
+            $document->method('getDocument')->willReturn($name);
+            $document->method('getVisible')->willReturn(true);
+            $document->method('getId')->willReturn('id-'.$name);
+
+            return $document;
+        }, $documentNames);
+        $element = $this->createElement(ElementsInterface::ELEMENT_CATEGORIES['file'], $title);
+        $element->method('getDocuments')->willReturn(new ArrayCollection($documents));
+
+        return $element;
+    }
+
     private function createSut(FileServiceInterface $fileService): PlanningDocumentsLinkCreator
     {
         return new PlanningDocumentsLinkCreator($fileService, $this->customerUrlGenerator, $this->paragraphService);
     }
 
-    private function createElement(string $category): ElementsInterface|MockObject
+    private function createElement(string $category, string $title = 'Title'): ElementsInterface|MockObject
     {
         $element = $this->createMock(ElementsInterface::class);
         $element->method('getEnabled')->willReturn(true);
         $element->method('getCategory')->willReturn($category);
-        $element->method('getTitle')->willReturn('Title');
+        $element->method('getTitle')->willReturn($title);
 
         return $element;
     }
 
-    private function createProcedure(ElementsInterface $element): ProcedureInterface|MockObject
+    private function createProcedure(ElementsInterface ...$elements): ProcedureInterface|MockObject
     {
         $procedure = $this->createMock(ProcedureInterface::class);
         $procedure->method('getId')->willReturn('proc-1');
         $procedure->method('getCustomer')->willReturn($this->customer);
-        $procedure->method('getElements')->willReturn(new ArrayCollection([$element]));
+        $procedure->method('getElements')->willReturn(new ArrayCollection($elements));
 
         return $procedure;
     }
