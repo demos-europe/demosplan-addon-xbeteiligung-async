@@ -40,6 +40,10 @@ use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\MetadatenAn
 class PlanningDocumentsLinkCreator
 {
     private const PUBLIC_ACCESS_PERMISSION = 'feature_admin_element_public_access';
+    private const SENT_CATEGORIES = [
+        ElementsInterface::ELEMENT_CATEGORIES['file'],
+        ElementsInterface::ELEMENT_CATEGORIES['paragraph'],
+    ];
 
     /** @var array<string, SingleDocumentInterface> $newSingleDocuments */
     private array $newSingleDocuments = [];
@@ -85,7 +89,9 @@ class PlanningDocumentsLinkCreator
         $elements = $procedure->getElements();
         // Collect the links of ALL enabled categories: append to the lists, never overwrite them.
         foreach ($elements as $element) {
-            if (!$element->getEnabled() || !$this->isVisibleToPublic($element)) {
+            if (!$element->getEnabled()
+                || !in_array($element->getCategory(), self::SENT_CATEGORIES, true)
+                || !$this->isVisibleToPublic($element)) {
                 continue;
             }
             if ($element->getCategory() === ElementsInterface::ELEMENT_CATEGORIES['file']) {
@@ -112,8 +118,9 @@ class PlanningDocumentsLinkCreator
      */
     private function isVisibleToPublic(ElementsInterface $element): bool
     {
-        return $element->getOrganisations()->isEmpty()
-            && $element->hasPermission(self::PUBLIC_ACCESS_PERMISSION);
+        // the permission is a plain string check, the institutions are loaded from the database: check it last
+        return $element->hasPermission(self::PUBLIC_ACCESS_PERMISSION)
+            && $element->getOrganisations()->isEmpty();
     }
 
     private function handleCategoryFile(ElementsInterface $element, string $procedureId, ?CustomerInterface $customer): array

@@ -140,6 +140,7 @@ class XBeteiligungProcedureChanged
             $element = $collection->getOwner();
             if (!$element instanceof ElementsInterface
                 || 'organisations' !== $collection->getMapping()->fieldName
+                || !$element->getEnabled()
                 || $element->getProcedure()->getMaster()) {
                 continue;
             }

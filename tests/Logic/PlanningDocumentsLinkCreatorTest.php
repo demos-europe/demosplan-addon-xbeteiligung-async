@@ -223,6 +223,18 @@ class PlanningDocumentsLinkCreatorTest extends TestCase
         self::assertNull($sut->getPlanningDocuments($this->createProcedure($element)));
     }
 
+    public function testInstitutionsAreNotLoadedForCategoriesThatAreNeverSent(): void
+    {
+        $element = $this->createMock(ElementsInterface::class);
+        $element->method('getEnabled')->willReturn(true);
+        $element->method('getCategory')->willReturn(ElementsInterface::ELEMENT_CATEGORIES['map']);
+        $element->expects(self::never())->method('getOrganisations');
+
+        $documents = $this->createSut($this->createFileService())->getPlanningDocuments($this->createProcedure($element));
+
+        self::assertNull($documents);
+    }
+
     public function testLinksOfAllEnabledParagraphCategoriesAreIncluded(): void
     {
         $this->paragraphService->method('getParaDocumentObjectList')->willReturn([new \stdClass()]);
