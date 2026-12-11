@@ -69,6 +69,7 @@ class PlanningDocumentsLinkCreatorTest extends TestCase
 
     public function testParagraphLinkIsGeneratedForCustomerOfProcedure(): void
     {
+        $this->paragraphService->method('getParaDocumentObjectList')->willReturn([new \stdClass()]);
         $element = $this->createElement(ElementsInterface::ELEMENT_CATEGORIES['paragraph']);
         $element->method('getId')->willReturn('element-1');
         $element->method('getFile')->willReturn('');
@@ -90,6 +91,33 @@ class PlanningDocumentsLinkCreatorTest extends TestCase
             'https://customer.example/paragraph',
             $documents[0]->getAnhangOderVerlinkung()->getUriVerlinkung()
         );
+    }
+
+    public function testNoParagraphLinkIsGeneratedForCategoryWithoutParagraphs(): void
+    {
+        $this->paragraphService->method('getParaDocumentObjectList')->willReturn([]);
+        $element = $this->createElement(ElementsInterface::ELEMENT_CATEGORIES['paragraph']);
+        $element->method('getId')->willReturn('element-1');
+        $element->method('getFile')->willReturn('');
+
+        $documents = $this->createSut($this->createFileService())
+            ->getPlanningDocuments($this->createProcedure($element));
+
+        self::assertNull($documents);
+    }
+
+    public function testOnlyTheFileIsSentForParagraphCategoryWithoutParagraphs(): void
+    {
+        $this->paragraphService->method('getParaDocumentObjectList')->willReturn([]);
+        $element = $this->createElement(ElementsInterface::ELEMENT_CATEGORIES['paragraph']);
+        $element->method('getId')->willReturn('element-1');
+        $element->method('getFile')->willReturn('attachment.pdf');
+
+        $documents = $this->createSut($this->createFileService())
+            ->getPlanningDocuments($this->createProcedure($element));
+
+        self::assertCount(1, $documents);
+        self::assertSame('attachment.pdf', $documents[0]->getBezeichnung());
     }
 
     public function testDocumentsOfAllEnabledFileCategoriesAreIncluded(): void

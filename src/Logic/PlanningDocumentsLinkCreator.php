@@ -166,7 +166,7 @@ class PlanningDocumentsLinkCreator
     {
         $planningDocuments = [];
 
-        if (0 < $this->paragraphService->getParaDocumentObjectList($procedureId, $element->getId())) {
+        if ([] !== $this->paragraphService->getParaDocumentObjectList($procedureId, $element->getId())) {
             $planningDocuments[] = $this->createLinkToParaDoc(
                 $element->getTitle(),
                 $element->getTitle(),

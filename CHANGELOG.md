@@ -1,7 +1,7 @@
 # Changelog
 
 ## UNRELEASED
-- **fix DPLAN-18755**: outgoing procedure messages now include the planning documents of all enabled file and paragraph categories; before, only the last category of each type was sent. A newly uploaded document is listed only under its own category
+- **fix DPLAN-18755**: outgoing procedure messages now include the planning documents of all enabled file and paragraph categories; before, only the last category of each type was sent. A newly uploaded document is listed only under its own category. A link to a paragraph category is only sent if the category has paragraphs
 ## v0.82 (2026-11-27)
 - **feat DPLAN-18448**: planId field in the procedure settings; changing it sends an update message to K3; the beteiligungsID is now the procedure id. Requires the core support for saving the fields of the extra fields hook on the procedure settings page
 ## v0.81 (2026-11-18)
