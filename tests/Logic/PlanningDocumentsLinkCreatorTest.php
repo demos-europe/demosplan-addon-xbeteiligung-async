@@ -168,6 +168,73 @@ class PlanningDocumentsLinkCreatorTest extends TestCase
         );
     }
 
+    public function testCategoryRestrictedToInstitutionsIsNotSent(): void
+    {
+        $documents = $this->createSut($this->createFileService())->getPlanningDocuments($this->createProcedure(
+            $this->createFileElement('Public', ['a.pdf']),
+            $this->createFileElement('Restricted', ['b.pdf'], null, 2),
+        ));
+
+        self::assertSame(['a.pdf'], array_map(static fn ($d) => $d->getBezeichnung(), $documents));
+    }
+
+    public function testCategoryWithInstitutionPermissionIsNotSent(): void
+    {
+        $documents = $this->createSut($this->createFileService())->getPlanningDocuments($this->createProcedure(
+            $this->createFileElement('Institutions', ['a.pdf'], 'feature_admin_element_invitable_institution_access'),
+        ));
+
+        self::assertNull($documents);
+    }
+
+    public function testCategoryWithPublicPermissionIsSent(): void
+    {
+        $documents = $this->createSut($this->createFileService())->getPlanningDocuments($this->createProcedure(
+            $this->createFileElement('Public', ['a.pdf'], 'feature_admin_element_public_access'),
+        ));
+
+        self::assertCount(1, $documents);
+    }
+
+    public function testParagraphCategoryRestrictedToInstitutionsIsNotSent(): void
+    {
+        $this->paragraphService->method('getParaDocumentObjectList')->willReturn([new \stdClass()]);
+        $this->customerUrlGenerator->method('generate')->willReturn('https://customer.example/paragraph');
+        $element = $this->createElement(ElementsInterface::ELEMENT_CATEGORIES['paragraph'], 'Chapters', null, 1);
+        $element->method('getFile')->willReturn('attachment.pdf');
+
+        $documents = $this->createSut($this->createFileService())->getPlanningDocuments($this->createProcedure($element));
+
+        self::assertNull($documents);
+    }
+
+    public function testNewDocumentInRestrictedCategoryIsNotSent(): void
+    {
+        $element = $this->createFileElement('Restricted', [], null, 1);
+        $element->method('getId')->willReturn('element-1');
+        $newDocument = $this->createMock(SingleDocumentInterface::class);
+        $newDocument->method('getId')->willReturn('id-new.pdf');
+        $newDocument->method('getDocument')->willReturn('new.pdf');
+        $newDocument->method('getElement')->willReturn($element);
+
+        $sut = $this->createSut($this->createFileService());
+        $sut->addNewSingleDocument('proc-1', $newDocument);
+
+        self::assertNull($sut->getPlanningDocuments($this->createProcedure($element)));
+    }
+
+    public function testInstitutionsAreNotLoadedForCategoriesThatAreNeverSent(): void
+    {
+        $element = $this->createMock(ElementsInterface::class);
+        $element->method('getEnabled')->willReturn(true);
+        $element->method('getCategory')->willReturn(ElementsInterface::ELEMENT_CATEGORIES['map']);
+        $element->expects(self::never())->method('getOrganisations');
+
+        $documents = $this->createSut($this->createFileService())->getPlanningDocuments($this->createProcedure($element));
+
+        self::assertNull($documents);
+    }
+
     public function testLinksOfAllEnabledParagraphCategoriesAreIncluded(): void
     {
         $this->paragraphService->method('getParaDocumentObjectList')->willReturn([new \stdClass()]);
@@ -201,8 +268,12 @@ class PlanningDocumentsLinkCreatorTest extends TestCase
     }
 
     /** @param string[] $documentNames */
-    private function createFileElement(string $title, array $documentNames): ElementsInterface|MockObject
-    {
+    private function createFileElement(
+        string $title,
+        array $documentNames,
+        ?string $permission = null,
+        int $organisationCount = 0
+    ): ElementsInterface|MockObject {
         $documents = array_map(function (string $name) {
             $document = $this->createMock(SingleDocumentInterface::class);
             $document->method('getDocument')->willReturn($name);
@@ -211,7 +282,12 @@ class PlanningDocumentsLinkCreatorTest extends TestCase
 
             return $document;
         }, $documentNames);
-        $element = $this->createElement(ElementsInterface::ELEMENT_CATEGORIES['file'], $title);
+        $element = $this->createElement(
+            ElementsInterface::ELEMENT_CATEGORIES['file'],
+            $title,
+            $permission,
+            $organisationCount
+        );
         $element->method('getDocuments')->willReturn(new ArrayCollection($documents));
 
         return $element;
@@ -222,12 +298,22 @@ class PlanningDocumentsLinkCreatorTest extends TestCase
         return new PlanningDocumentsLinkCreator($fileService, $this->customerUrlGenerator, $this->paragraphService);
     }
 
-    private function createElement(string $category, string $title = 'Title'): ElementsInterface|MockObject
-    {
+    private function createElement(
+        string $category,
+        string $title = 'Title',
+        ?string $permission = null,
+        int $organisationCount = 0
+    ): ElementsInterface|MockObject {
         $element = $this->createMock(ElementsInterface::class);
         $element->method('getEnabled')->willReturn(true);
         $element->method('getCategory')->willReturn($category);
         $element->method('getTitle')->willReturn($title);
+        $element->method('getOrganisations')->willReturn(
+            new ArrayCollection(array_fill(0, $organisationCount, new \stdClass()))
+        );
+        $element->method('hasPermission')->willReturnCallback(
+            static fn (?string $needed): bool => null === $permission || $needed === $permission
+        );
 
         return $element;
     }
