@@ -458,16 +458,7 @@ class XBeteiligungService
         $participationType->setPlanartKommunal($this->createNewCodePlanartKommunalType()); // optional
         $participationType->setVerfahrensschrittKommunal($this->getPublicProcedurePhaseCodeType($procedure));
 
-        // Extract and set Geltungsbereich from territory data
-        $territory = $procedure->getSettings()->getTerritory();
-        if (null === $territory || '' === trim($territory)) {
-            $this->logger->warning('XBeteiligung: Procedure has no territory data - Geltungsbereich will be missing in message', [
-                'procedureId' => $procedure->getId(),
-                'procedureName' => $procedure->getName()
-            ]);
-        }
-        $geltungsbereich = $this->extractOriginalGeltungsbereichFromTerritory($territory);
-        $participationType->setGeltungsbereich($geltungsbereich);
+        $participationType->setGeltungsbereich($this->resolveGeltungsbereich($procedure, $participationType));
 
         $participationType->setBeteiligungOeffentlichkeit($this->generatePublicParticipationType($procedure, $participationType));
         $participationType->setBeteiligungTOEB($this->generateInstitutionParticipationType($procedure, $participationType));
@@ -501,8 +492,9 @@ class XBeteiligungService
         $participationType->setDurchgang($iteration);
         $participationType->setAnlagen($this->planningDocumentsLinkCreator->getPlanningDocuments($procedure));
 
-        // In rog we have currently no "Geltungsbereich zeichnen" option under "Planungsdokumente und Planzeichnung".
-        $participationType->setGeltungsbereich('');
+        // In rog we have currently no "Geltungsbereich zeichnen" option under "Planungsdokumente und Planzeichnung",
+        // so the map extent is used as fallback.
+        $participationType->setGeltungsbereich($this->resolveGeltungsbereich($procedure, $participationType) ?? '');
         // *************************************************************************************************************
 
         $participationType->setBeteiligungOeffentlichkeit($this->generatePublicParticipationType($procedure, $participationType));
@@ -524,8 +516,8 @@ class XBeteiligungService
             )
         );
 
-        // no Geltungsbereich zeichnen option in Planfeststellung yet
-        $participationType->setGeltungsbereich('');
+        // no Geltungsbereich zeichnen option in Planfeststellung yet, so the map extent is used as fallback
+        $participationType->setGeltungsbereich($this->resolveGeltungsbereich($procedure, $participationType) ?? '');
 
         $participationType->setBeteiligungOeffentlichkeit($this->generatePublicParticipationType($procedure, $participationType));
         $participationType->setBeteiligungTOEB($this->generateInstitutionParticipationType($procedure, $participationType));
@@ -1198,6 +1190,97 @@ class XBeteiligungService
                 'messageType' => $messageType,
                 'error' => $e->getMessage()
             ]);
+            return null;
+        }
+    }
+
+    /**
+     * Determine the Geltungsbereich (WGS84 GeoJSON geometry) for outgoing messages.
+     *
+     * Uses the drawn territory if available. If the planner did not draw one but a WMS url for the area
+     * (flaechenabgrenzungUrl) is part of the message, the map extent the WMS url was built from is sent as
+     * rough rectangle, as a WMS carries no coordinates the receiving portal could use.
+     *
+     * @param BeteiligungKommunalType|BeteiligungRaumordnungType|BeteiligungPlanfeststellungType $participationType
+     */
+    private function resolveGeltungsbereich(ProcedureInterface $procedure, mixed $participationType): ?string
+    {
+        $territory = $procedure->getSettings()->getTerritory();
+        $geltungsbereich = $this->extractOriginalGeltungsbereichFromTerritory($territory);
+        if (null !== $geltungsbereich) {
+            return $geltungsbereich;
+        }
+
+        $wmsUrl = $participationType->getFlaechenabgrenzungUrl();
+        if (null === $wmsUrl || '' === $wmsUrl) {
+            $this->logger->warning('XBeteiligung: Procedure has neither territory nor WMS url - Geltungsbereich will be missing in message', [
+                'procedureId' => $procedure->getId(),
+                'procedureName' => $procedure->getName(),
+            ]);
+
+            return null;
+        }
+
+        $geltungsbereich = $this->buildGeltungsbereichFallbackFromMapExtent($procedure);
+        if (null === $geltungsbereich) {
+            $this->logger->warning('XBeteiligung: Procedure has a WMS url but neither territory nor map extent - Geltungsbereich will be missing in message', [
+                'procedureId' => $procedure->getId(),
+                'procedureName' => $procedure->getName(),
+            ]);
+
+            return null;
+        }
+
+        $this->logger->info('XBeteiligung: Procedure has no territory - using map extent of the WMS url as Geltungsbereich', [
+            'procedureId' => $procedure->getId(),
+        ]);
+
+        return $geltungsbereich;
+    }
+
+    /**
+     * Build a rectangle polygon (WGS84 GeoJSON geometry) from the procedure map extent.
+     *
+     * The map extent is stored as "minX,minY,maxX,maxY" in EPSG:3857.
+     */
+    private function buildGeltungsbereichFallbackFromMapExtent(ProcedureInterface $procedure): ?string
+    {
+        $mapExtent = $procedure->getSettings()->getMapExtent();
+        if (!is_string($mapExtent) || '' === trim($mapExtent)) {
+            return null;
+        }
+
+        $coordinates = explode(',', $mapExtent);
+        if (4 !== count($coordinates) || count(array_filter($coordinates, 'is_numeric')) !== 4) {
+            return null;
+        }
+
+        [$west, $south, $east, $north] = array_map('floatval', $coordinates);
+        $minX = min($west, $east);
+        $maxX = max($west, $east);
+        $minY = min($south, $north);
+        $maxY = max($south, $north);
+        if ($minX === $maxX || $minY === $maxY) {
+            return null;
+        }
+
+        try {
+            return $this->convertEpsg3857GeometryToWgs84Json([
+                'type'        => 'Polygon',
+                'coordinates' => [[
+                    [$minX, $minY],
+                    [$maxX, $minY],
+                    [$maxX, $maxY],
+                    [$minX, $maxY],
+                    [$minX, $minY],
+                ]],
+            ]);
+        } catch (JsonException $e) {
+            $this->logger->error('XBeteiligung: Failed to build Geltungsbereich from map extent', [
+                'procedureId' => $procedure->getId(),
+                'error' => $e->getMessage(),
+            ]);
+
             return null;
         }
     }

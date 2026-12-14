@@ -290,26 +290,95 @@ class XBeteiligungServiceBPlanLayerTest extends TestCase
     }
 
     /**
-     * TEST 6: Verify warning when territory data is missing
+     * TEST 6: Without territory data but with a WMS url the map extent is used as rough Geltungsbereich
      *
-     * If procedure has no territory data, geltungsbereich will be missing.
+     * A WMS layer carries no coordinates, so if the planner did not draw a territory the map extent
+     * (rectangle) must be sent instead of an empty location.
      */
-    public function testGenerateMessageLogsWarningWhenTerritoryDataMissing(): void
+    public function testGenerateMessageFallsBackToMapExtentWhenTerritoryDataMissing(): void
     {
         $procedure = $this->createTestProcedureWithLayers([
             $this->createBPlanLayer(),
         ], null); // No territory data
 
-        // Expect warning about missing territory data
+        $this->logger->expects($this->never())->method('warning');
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringContainsString('geltungsbereich>', $xml);
+        $this->assertGeltungsbereichIsWgs84($xml);
+    }
+
+    /**
+     * TEST 6b: The converter receives the map extent as closed rectangle (EPSG:3857)
+     */
+    public function testMapExtentFallbackIsBuiltAsClosedRectangle(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBPlanLayer(),
+        ], null, '100,200,300,400');
+
+        $this->mapProjectionConverter->expects($this->atLeastOnce())
+            ->method('convertGeoJsonPolygon')
+            ->with(
+                $this->callback(function (string $json): bool {
+                    $coordinates = json_decode($json, true)['features'][0]['geometry']['coordinates'][0];
+
+                    return [[100, 200], [300, 200], [300, 400], [100, 400], [100, 200]] == $coordinates;
+                }),
+                $this->anything(),
+                $this->anything(),
+                $this->anything()
+            )
+            ->willReturn(json_decode('{"type":"FeatureCollection","features":[{"type":"Feature","geometry":' . self::WGS84_POLYGON . ',"properties":null}]}'));
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringContainsString('geltungsbereich>', $xml);
+    }
+
+    /**
+     * TEST 6c: Neither territory nor map extent - warn, Geltungsbereich stays missing
+     */
+    public function testGenerateMessageLogsWarningWhenTerritoryAndMapExtentMissing(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBPlanLayer(),
+        ], null, '');
+
         $this->logger->expects($this->once())
             ->method('warning')
             ->with(
-                $this->stringContains('no territory data'),
+                $this->stringContains('neither territory nor map extent'),
                 $this->arrayHasKey('procedureId')
             );
 
         $xml = $this->sut->createProcedureNew401FromObject($procedure);
-        self::assertNotEmpty($xml);
+
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
+    }
+
+    /**
+     * TEST 6d: No territory and no WMS url (no BPlan layer) - no map extent fallback, Geltungsbereich stays missing
+     */
+    public function testNoMapExtentFallbackWithoutWmsUrl(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBaseLayer(), // no BPlan layer, so no WMS url is generated
+        ], null);
+
+        $warnings = [];
+        $this->logger->method('warning')->willReturnCallback(
+            function (string $message) use (&$warnings): void {
+                $warnings[] = $message;
+            }
+        );
+        $this->mapProjectionConverter->expects($this->never())->method('convertGeoJsonPolygon');
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
+        self::assertNotEmpty(array_filter($warnings, fn (string $w): bool => str_contains($w, 'neither territory nor WMS url')));
     }
 
     /**
@@ -437,7 +506,8 @@ class XBeteiligungServiceBPlanLayerTest extends TestCase
      */
     private function createTestProcedureWithLayers(
         array $gisLayers,
-        ?string $territory = self::TERRITORY_DATA
+        ?string $territory = self::TERRITORY_DATA,
+        string $mapExtent = '904640.92,7067292.96,1195347.64,7350657.51'
     ): MockObject {
         // Setup GIS layer category
         $gisLayerCategory = $this->createMock(GisLayerCategoryInterface::class);
@@ -447,7 +517,7 @@ class XBeteiligungServiceBPlanLayerTest extends TestCase
         // Setup procedure settings
         $procedureSettings = $this->createMock(ProcedureSettingsInterface::class);
         $procedureSettings->method('getTerritory')->willReturn($territory);
-        $procedureSettings->method('getMapExtent')->willReturn('904640.92,7067292.96,1195347.64,7350657.51');
+        $procedureSettings->method('getMapExtent')->willReturn($mapExtent);
 
         // Setup procedure phase
         $phaseDefinition = $this->createMock(ProcedurePhaseDefinitionInterface::class);
