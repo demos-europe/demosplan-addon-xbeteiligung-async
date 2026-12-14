@@ -1,6 +1,7 @@
 # Changelog
 
 ## UNRELEASED
+## v0.83 (2026-12-14)
 - **fix DPLAN-18755**: outgoing procedure messages now include the planning documents of all enabled file and paragraph categories; before, only the last category of each type was sent. A newly uploaded document is listed only under its own category. A link to a paragraph category is only sent if the category has paragraphs
 - **fix ado-59375**: categories restricted to certain institutions are no longer sent to K3, so they cannot become visible to the public; restricting or releasing a category sends an update message
 ## v0.82 (2026-11-27)
