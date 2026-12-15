@@ -79,6 +79,7 @@ use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\Raumordnung
 use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\ZeitraumType;
 use DemosEurope\DemosplanAddon\XBeteiligung\XBeteiligungAsyncAddon;
 use Exception;
+use Throwable;
 use proj4php\Point;
 use proj4php\Proj;
 use proj4php\Proj4php;
@@ -1336,7 +1337,8 @@ class XBeteiligungService
                     [$minX, $minY],
                 ]],
             ]);
-        } catch (JsonException $e) {
+        } catch (Throwable $e) {
+            // a failing fallback must never prevent the message from being sent
             $this->logger->error('XBeteiligung: Failed to build Geltungsbereich fallback geometry', [
                 'procedureId' => $procedure->getId(),
                 'error' => $e->getMessage(),

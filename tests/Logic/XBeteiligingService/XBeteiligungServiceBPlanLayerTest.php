@@ -435,6 +435,27 @@ class XBeteiligungServiceBPlanLayerTest extends TestCase
     }
 
     /**
+     * TEST 6h: A failing fallback conversion must not prevent the message from being created
+     */
+    public function testMessageIsCreatedWhenFallbackConversionFails(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBaseLayer(),
+        ], null, '', '1000000,6700000');
+
+        $this->mapProjectionConverter->method('convertGeoJsonPolygon')
+            ->willThrowException(new \RuntimeException('conversion failed'));
+        $this->logger->expects($this->atLeastOnce())
+            ->method('error')
+            ->with($this->stringContains('Failed to build Geltungsbereich fallback geometry'));
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertNotEmpty($xml);
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
+    }
+
+    /**
      * TEST 7: Integration test - verify complete message with BPlan layer and territory
      *
      * This is the "happy path" - everything configured correctly.
