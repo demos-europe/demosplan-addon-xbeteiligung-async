@@ -36,6 +36,7 @@ use DemosEurope\DemosplanAddon\XBeteiligung\Logic\XBeteiligungService;
 use DemosEurope\DemosplanAddon\XBeteiligung\Repository\ProcedureMessageRepository;
 use DemosEurope\DemosplanAddon\XBeteiligung\Repository\XBeteiligungPhaseDefinitionCodeMappingRepository;
 use Doctrine\Common\Collections\ArrayCollection;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -452,6 +453,50 @@ class XBeteiligungServiceBPlanLayerTest extends TestCase
         $xml = $this->sut->createProcedureNew401FromObject($procedure);
 
         self::assertNotEmpty($xml);
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
+    }
+
+    /**
+     * TEST 6i: A location point that is not finite (e.g. 1e400) or outside the EPSG:3857 range is ignored
+     */
+    #[DataProvider('invalidLocationPointProvider')]
+    public function testNonFiniteOrOutOfRangeLocationPointIsIgnored(string $coordinate): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBaseLayer(),
+        ], null, '', $coordinate);
+
+        $this->mapProjectionConverter->expects($this->never())->method('convertGeoJsonPolygon');
+        $this->logger->expects($this->never())->method('error');
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
+    }
+
+    public static function invalidLocationPointProvider(): array
+    {
+        return [
+            'infinite x' => ['1e400,6700000'],
+            'infinite y' => ['1000000,1e400'],
+            'x out of range' => ['30000000,6700000'],
+            'y out of range' => ['1000000,-30000000'],
+        ];
+    }
+
+    /**
+     * TEST 6j: A map extent outside the EPSG:3857 range is ignored
+     */
+    public function testMapExtentOutsideEpsg3857RangeIsIgnored(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBPlanLayer(),
+        ], null, '0,0,30000000,10');
+
+        $this->mapProjectionConverter->expects($this->never())->method('convertGeoJsonPolygon');
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
         self::assertStringNotContainsString('"type":"Polygon"', $xml);
     }
 

@@ -91,6 +91,8 @@ class XBeteiligungService
     private const WMS_DEFAULT_WIDTH = 512;
     /** Half edge length in meters (EPSG:3857) of the square sent for a single location point. */
     private const LOCATION_POINT_HALF_SIZE = 50.0;
+    /** Maximum absolute coordinate value in EPSG:3857 (Web Mercator world extent in meters). */
+    private const EPSG3857_MAX_COORDINATE = 20037508.34;
     private const DIMENSION_WIDTH = 'width';
     private const DIMENSION_HEIGHT = 'height';
     public const STANDARD = 'XBeteiligung';
@@ -1296,7 +1298,7 @@ class XBeteiligungService
 
     /**
      * @return list<float>|null the floats of a comma separated list or null if it does not consist of exactly
-     *                          $expectedCount numbers
+     *                          $expectedCount finite numbers
      */
     private function parseNumericList(mixed $value, int $expectedCount): ?array
     {
@@ -1309,7 +1311,13 @@ class XBeteiligungService
             return null;
         }
 
-        return array_map('floatval', $parts);
+        $numbers = array_map('floatval', $parts);
+        if ([] !== array_filter($numbers, static fn (float $number): bool => !is_finite($number))) {
+            // is_numeric accepts values like 1e400, which become INF
+            return null;
+        }
+
+        return $numbers;
     }
 
     /**
@@ -1324,6 +1332,12 @@ class XBeteiligungService
     ): ?string {
         if ($minX === $maxX || $minY === $maxY) {
             return null;
+        }
+
+        foreach ([$minX, $minY, $maxX, $maxY] as $coordinate) {
+            if (abs($coordinate) > self::EPSG3857_MAX_COORDINATE) {
+                return null;
+            }
         }
 
         try {
