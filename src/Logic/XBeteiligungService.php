@@ -498,7 +498,7 @@ class XBeteiligungService
         $participationType->setAnlagen($this->planningDocumentsLinkCreator->getPlanningDocuments($procedure));
 
         // In rog we have currently no "Geltungsbereich zeichnen" option under "Planungsdokumente und Planzeichnung",
-        // so the map extent is used as fallback.
+        // see resolveGeltungsbereich() for the fallbacks.
         $participationType->setGeltungsbereich($this->resolveGeltungsbereich($procedure, $participationType) ?? '');
         // *************************************************************************************************************
 
@@ -521,7 +521,7 @@ class XBeteiligungService
             )
         );
 
-        // no Geltungsbereich zeichnen option in Planfeststellung yet, so the map extent is used as fallback
+        // no Geltungsbereich zeichnen option in Planfeststellung yet, see resolveGeltungsbereich() for the fallbacks
         $participationType->setGeltungsbereich($this->resolveGeltungsbereich($procedure, $participationType) ?? '');
 
         $participationType->setBeteiligungOeffentlichkeit($this->generatePublicParticipationType($procedure, $participationType));
@@ -1207,6 +1207,10 @@ class XBeteiligungService
      * 2. the location point ("Ortsbezug in der Karte"), as small square around the point,
      * 3. if a WMS url for the area (flaechenabgrenzungUrl) is part of the message: the map extent the WMS url
      *    was built from, as rough rectangle (a WMS carries no coordinates the receiving portal could use).
+     *
+     * The fallbacks 2 and 3 are interim: K3 marks a procedure without any location as invalid, so a rough
+     * location is sent until the Cockpit sends the Verortung itself. The map extent can be the default extent
+     * of the procedure and is therefore not the real plan area.
      *
      * @param BeteiligungKommunalType|BeteiligungRaumordnungType|BeteiligungPlanfeststellungType $participationType
      */
