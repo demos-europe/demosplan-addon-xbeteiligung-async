@@ -36,6 +36,7 @@ use DemosEurope\DemosplanAddon\XBeteiligung\Logic\XBeteiligungService;
 use DemosEurope\DemosplanAddon\XBeteiligung\Repository\ProcedureMessageRepository;
 use DemosEurope\DemosplanAddon\XBeteiligung\Repository\XBeteiligungPhaseDefinitionCodeMappingRepository;
 use Doctrine\Common\Collections\ArrayCollection;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -290,26 +291,213 @@ class XBeteiligungServiceBPlanLayerTest extends TestCase
     }
 
     /**
-     * TEST 6: Verify warning when territory data is missing
+     * TEST 6: Without territory data but with a WMS url the map extent is used as rough Geltungsbereich
      *
-     * If procedure has no territory data, geltungsbereich will be missing.
+     * A WMS layer carries no coordinates, so if the planner did not draw a territory the map extent
+     * (rectangle) must be sent instead of an empty location.
      */
-    public function testGenerateMessageLogsWarningWhenTerritoryDataMissing(): void
+    public function testGenerateMessageFallsBackToMapExtentWhenTerritoryDataMissing(): void
     {
         $procedure = $this->createTestProcedureWithLayers([
             $this->createBPlanLayer(),
         ], null); // No territory data
 
-        // Expect warning about missing territory data
+        $this->logger->expects($this->never())->method('warning');
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringContainsString('geltungsbereich>', $xml);
+        $this->assertGeltungsbereichIsWgs84($xml);
+    }
+
+    /**
+     * TEST 6b: The converter receives the map extent as closed rectangle (EPSG:3857)
+     */
+    public function testMapExtentFallbackIsBuiltAsClosedRectangle(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBPlanLayer(),
+        ], null, '100,200,300,400');
+
+        $this->mapProjectionConverter->expects($this->atLeastOnce())
+            ->method('convertGeoJsonPolygon')
+            ->with(
+                $this->callback(function (string $json): bool {
+                    $coordinates = json_decode($json, true)['features'][0]['geometry']['coordinates'][0];
+
+                    return [[100, 200], [300, 200], [300, 400], [100, 400], [100, 200]] == $coordinates;
+                }),
+                $this->anything(),
+                $this->anything(),
+                $this->anything()
+            )
+            ->willReturn(json_decode('{"type":"FeatureCollection","features":[{"type":"Feature","geometry":' . self::WGS84_POLYGON . ',"properties":null}]}'));
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringContainsString('geltungsbereich>', $xml);
+    }
+
+    /**
+     * TEST 6c: WMS url but neither territory nor usable map extent - warn, Geltungsbereich stays missing
+     */
+    public function testGenerateMessageLogsWarningWhenTerritoryAndMapExtentMissing(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBPlanLayer(),
+        ], null, '');
+
         $this->logger->expects($this->once())
             ->method('warning')
             ->with(
-                $this->stringContains('no territory data'),
+                $this->stringContains('no usable map extent'),
                 $this->arrayHasKey('procedureId')
             );
 
         $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
+    }
+
+    /**
+     * TEST 6d: No territory, no WMS url (no BPlan layer) and no location point - Geltungsbereich stays missing
+     */
+    public function testNoMapExtentFallbackWithoutWmsUrl(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBaseLayer(), // no BPlan layer, so no WMS url is generated
+        ], null);
+
+        $warnings = [];
+        $this->logger->method('warning')->willReturnCallback(
+            function (string $message) use (&$warnings): void {
+                $warnings[] = $message;
+            }
+        );
+        $this->mapProjectionConverter->expects($this->never())->method('convertGeoJsonPolygon');
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
+        self::assertNotEmpty(array_filter($warnings, fn (string $w): bool => str_contains($w, 'no location point and no WMS url')));
+    }
+
+    /**
+     * TEST 6e: No territory and no WMS url - the location point (Ortsbezug) is sent as small square
+     */
+    public function testLocationPointIsSentAsSmallSquareWithoutWmsUrl(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBaseLayer(), // no BPlan layer, so no WMS url is generated
+        ], null, '100,200,300,400', '1000000,6700000');
+
+        $this->expectConverterToReceiveRing([
+            [999950, 6699950], [1000050, 6699950], [1000050, 6700050], [999950, 6700050], [999950, 6699950],
+        ]);
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringContainsString('geltungsbereich>', $xml);
+        $this->assertGeltungsbereichIsWgs84($xml);
+    }
+
+    /**
+     * TEST 6f: The location point is preferred over the map extent, even if a WMS url exists
+     */
+    public function testLocationPointIsPreferredOverMapExtentWithWmsUrl(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBPlanLayer(),
+        ], null, '100,200,300,400', '1000000,6700000');
+
+        $this->expectConverterToReceiveRing([
+            [999950, 6699950], [1000050, 6699950], [1000050, 6700050], [999950, 6700050], [999950, 6699950],
+        ]);
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringContainsString('geltungsbereich>', $xml);
+    }
+
+    /**
+     * TEST 6g: An invalid location point is ignored
+     */
+    public function testInvalidLocationPointIsIgnored(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBaseLayer(),
+        ], null, '', 'not,numbers');
+
+        $this->mapProjectionConverter->expects($this->never())->method('convertGeoJsonPolygon');
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
+    }
+
+    /**
+     * TEST 6h: A failing fallback conversion must not prevent the message from being created
+     */
+    public function testMessageIsCreatedWhenFallbackConversionFails(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBaseLayer(),
+        ], null, '', '1000000,6700000');
+
+        $this->mapProjectionConverter->method('convertGeoJsonPolygon')
+            ->willThrowException(new \RuntimeException('conversion failed'));
+        $this->logger->expects($this->atLeastOnce())
+            ->method('error')
+            ->with($this->stringContains('Failed to build Geltungsbereich fallback geometry'));
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
         self::assertNotEmpty($xml);
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
+    }
+
+    /**
+     * TEST 6i: A location point that is not finite (e.g. 1e400) or outside the EPSG:3857 range is ignored
+     */
+    #[DataProvider('invalidLocationPointProvider')]
+    public function testNonFiniteOrOutOfRangeLocationPointIsIgnored(string $coordinate): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBaseLayer(),
+        ], null, '', $coordinate);
+
+        $this->mapProjectionConverter->expects($this->never())->method('convertGeoJsonPolygon');
+        $this->logger->expects($this->never())->method('error');
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
+    }
+
+    public static function invalidLocationPointProvider(): array
+    {
+        return [
+            'infinite x' => ['1e400,6700000'],
+            'infinite y' => ['1000000,1e400'],
+            'x out of range' => ['30000000,6700000'],
+            'y out of range' => ['1000000,-30000000'],
+        ];
+    }
+
+    /**
+     * TEST 6j: A map extent outside the EPSG:3857 range is ignored
+     */
+    public function testMapExtentOutsideEpsg3857RangeIsIgnored(): void
+    {
+        $procedure = $this->createTestProcedureWithLayers([
+            $this->createBPlanLayer(),
+        ], null, '0,0,30000000,10');
+
+        $this->mapProjectionConverter->expects($this->never())->method('convertGeoJsonPolygon');
+
+        $xml = $this->sut->createProcedureNew401FromObject($procedure);
+
+        self::assertStringNotContainsString('"type":"Polygon"', $xml);
     }
 
     /**
@@ -379,6 +567,26 @@ class XBeteiligungServiceBPlanLayerTest extends TestCase
         $this->assertGeltungsbereichIsWgs84($xml);
     }
 
+    /**
+     * @param list<array{0: int|float, 1: int|float}> $expectedRing exterior ring in EPSG:3857
+     */
+    private function expectConverterToReceiveRing(array $expectedRing): void
+    {
+        $this->mapProjectionConverter->expects($this->atLeastOnce())
+            ->method('convertGeoJsonPolygon')
+            ->with(
+                $this->callback(function (string $json) use ($expectedRing): bool {
+                    $ring = json_decode($json, true)['features'][0]['geometry']['coordinates'][0];
+
+                    return $expectedRing == $ring;
+                }),
+                $this->anything(),
+                $this->anything(),
+                $this->anything()
+            )
+            ->willReturn(json_decode('{"type":"FeatureCollection","features":[{"type":"Feature","geometry":' . self::WGS84_POLYGON . ',"properties":null}]}'));
+    }
+
     private function assertGeltungsbereichIsWgs84(string $xml): void
     {
         preg_match('/<[^>]*geltungsbereich[^>]*>(.*?)<\/[^>]*geltungsbereich>/', $xml, $matches);
@@ -437,7 +645,9 @@ class XBeteiligungServiceBPlanLayerTest extends TestCase
      */
     private function createTestProcedureWithLayers(
         array $gisLayers,
-        ?string $territory = self::TERRITORY_DATA
+        ?string $territory = self::TERRITORY_DATA,
+        string $mapExtent = '904640.92,7067292.96,1195347.64,7350657.51',
+        string $coordinate = ''
     ): MockObject {
         // Setup GIS layer category
         $gisLayerCategory = $this->createMock(GisLayerCategoryInterface::class);
@@ -447,7 +657,8 @@ class XBeteiligungServiceBPlanLayerTest extends TestCase
         // Setup procedure settings
         $procedureSettings = $this->createMock(ProcedureSettingsInterface::class);
         $procedureSettings->method('getTerritory')->willReturn($territory);
-        $procedureSettings->method('getMapExtent')->willReturn('904640.92,7067292.96,1195347.64,7350657.51');
+        $procedureSettings->method('getMapExtent')->willReturn($mapExtent);
+        $procedureSettings->method('getCoordinate')->willReturn($coordinate);
 
         // Setup procedure phase
         $phaseDefinition = $this->createMock(ProcedurePhaseDefinitionInterface::class);

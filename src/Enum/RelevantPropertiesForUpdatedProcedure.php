@@ -27,6 +27,8 @@ enum RelevantPropertiesForUpdatedProcedure: string
     case CurrentSlug = 'currentSlug'; // public procedure url
     case XtaPlanId = 'xtaPlanId'; // planID of the linked Cockpit procedure
     case Enabled = 'enabled'; // category (element) is enabled in procedure
+    case Permission = 'permission'; // category (element) is restricted to public or institutions
+    case Organisations = 'organisations'; // category (element) is restricted to certain institutions
     case NewSingleDocument = 'new_single_document';
     case DeleteSingleDocument = 'delete_single_document';
     case UpdateSingleDocument = 'update_single_document';

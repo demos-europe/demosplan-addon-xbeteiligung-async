@@ -27,8 +27,24 @@ use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\AnhangOderV
 use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\CodeVerfahrensunterlagetypType;
 use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\MetadatenAnlageType;
 
+/**
+ * Builds the "Anlagen" (links to planning documents) of outgoing procedure messages.
+ *
+ * - Called while the message is created inside Doctrine's onFlush, i.e. before the database write. Pending changes
+ *   are therefore not visible in the database; XBeteiligungProcedureChanged reports new, updated and deleted
+ *   single documents via the add*() methods, and they are merged into what is read from the procedure.
+ * - Every message carries the complete list, not only the changes: all visible documents of all enabled
+ *   categories of type "file" and "paragraph" that are not restricted to institutions. Other category types are never sent.
+ * - Only links are sent (file download URL or public paragraph page), never the files themselves.
+ */
 class PlanningDocumentsLinkCreator
 {
+    private const PUBLIC_ACCESS_PERMISSION = 'feature_admin_element_public_access';
+    private const SENT_CATEGORIES = [
+        ElementsInterface::ELEMENT_CATEGORIES['file'],
+        ElementsInterface::ELEMENT_CATEGORIES['paragraph'],
+    ];
+
     /** @var array<string, SingleDocumentInterface> $newSingleDocuments */
     private array $newSingleDocuments = [];
     /** @var array<string, SingleDocumentInterface> $updatedSingleDocuments */
@@ -71,15 +87,24 @@ class PlanningDocumentsLinkCreator
         $planningDocumentsFromFiles = [];
         $planningDocumentsFromParagraphs = [];
         $elements = $procedure->getElements();
+        // Collect the links of ALL enabled categories: append to the lists, never overwrite them.
         foreach ($elements as $element) {
-            if (!$element->getEnabled()) {
+            if (!$element->getEnabled()
+                || !in_array($element->getCategory(), self::SENT_CATEGORIES, true)
+                || !$this->isVisibleToPublic($element)) {
                 continue;
             }
             if ($element->getCategory() === ElementsInterface::ELEMENT_CATEGORIES['file']) {
-                $planningDocumentsFromFiles = $this->handleCategoryFile($element, $procedure->getId(), $procedure->getCustomer());
+                $planningDocumentsFromFiles = array_merge(
+                    $planningDocumentsFromFiles,
+                    $this->handleCategoryFile($element, $procedure->getId(), $procedure->getCustomer())
+                );
             }
             if ($element->getCategory() === ElementsInterface::ELEMENT_CATEGORIES['paragraph']) {
-                $planningDocumentsFromParagraphs = $this->handleCategoryParagraph($element, $procedure->getId(), $procedure->getCustomer());
+                $planningDocumentsFromParagraphs = array_merge(
+                    $planningDocumentsFromParagraphs,
+                    $this->handleCategoryParagraph($element, $procedure->getId(), $procedure->getCustomer())
+                );
             }
         }
 
@@ -88,11 +113,30 @@ class PlanningDocumentsLinkCreator
         return 0 < count($planningDocuments) ? $planningDocuments : null;
     }
 
+    /**
+     * Messages go to the public portal, so categories restricted to certain institutions must never be sent.
+     */
+    public function isVisibleToPublic(ElementsInterface $element): bool
+    {
+        // the permission is a plain string check, the institutions are loaded from the database: check it last
+        return $this->hasPublicPermission($element) && $element->getOrganisations()->isEmpty();
+    }
+
+    /**
+     * A category with a non-public permission is never sent, whatever institutions are assigned to it.
+     */
+    public function hasPublicPermission(ElementsInterface $element): bool
+    {
+        return $element->hasPermission(self::PUBLIC_ACCESS_PERMISSION);
+    }
+
     private function handleCategoryFile(ElementsInterface $element, string $procedureId, ?CustomerInterface $customer): array
     {
         $planningDocuments = [];
+        $addedNewDocumentId = null;
         // a new single doc was added
         if (array_key_exists($procedureId, $this->newSingleDocuments)
+            && $this->newSingleDocuments[$procedureId]->getElement()?->getId() === $element->getId()
             && '' !== $this->newSingleDocuments[$procedureId]->getDocument()) {
             $planningDocuments[] = $this->createLinkForSingleDoc(
                 $element->getTitle(),
@@ -100,12 +144,18 @@ class PlanningDocumentsLinkCreator
                 $procedureId,
                 $customer
             );
+            $addedNewDocumentId = $this->newSingleDocuments[$procedureId]->getId();
         }
         if (0 === count($element->getDocuments())) {
             return $planningDocuments;
         }
 
         foreach($element->getDocuments() as $singleDocument) {
+            // the new single doc was already added above, the element's collection may contain it as well
+            if (null !== $addedNewDocumentId && $addedNewDocumentId === $singleDocument->getId()) {
+                continue;
+            }
+
             // a single doc was updated
             if (array_key_exists($procedureId, $this->updatedSingleDocuments)
                 && $this->updatedSingleDocuments[$procedureId]->getVisible()
@@ -159,7 +209,7 @@ class PlanningDocumentsLinkCreator
     {
         $planningDocuments = [];
 
-        if (0 < $this->paragraphService->getParaDocumentObjectList($procedureId, $element->getId())) {
+        if ([] !== $this->paragraphService->getParaDocumentObjectList($procedureId, $element->getId())) {
             $planningDocuments[] = $this->createLinkToParaDoc(
                 $element->getTitle(),
                 $element->getTitle(),

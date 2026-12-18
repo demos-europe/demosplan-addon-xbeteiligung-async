@@ -79,6 +79,7 @@ use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\Raumordnung
 use DemosEurope\DemosplanAddon\XBeteiligung\Soap\Schema\XBeteiligung\ZeitraumType;
 use DemosEurope\DemosplanAddon\XBeteiligung\XBeteiligungAsyncAddon;
 use Exception;
+use Throwable;
 use proj4php\Point;
 use proj4php\Proj;
 use proj4php\Proj4php;
@@ -88,6 +89,10 @@ use Webmozart\Assert\Assert;
 class XBeteiligungService
 {
     private const WMS_DEFAULT_WIDTH = 512;
+    /** Half edge length in meters (EPSG:3857) of the square sent for a single location point. */
+    private const LOCATION_POINT_HALF_SIZE = 50.0;
+    /** Maximum absolute coordinate value in EPSG:3857 (Web Mercator world extent in meters). */
+    private const EPSG3857_MAX_COORDINATE = 20037508.34;
     private const DIMENSION_WIDTH = 'width';
     private const DIMENSION_HEIGHT = 'height';
     public const STANDARD = 'XBeteiligung';
@@ -458,16 +463,7 @@ class XBeteiligungService
         $participationType->setPlanartKommunal($this->createNewCodePlanartKommunalType()); // optional
         $participationType->setVerfahrensschrittKommunal($this->getPublicProcedurePhaseCodeType($procedure));
 
-        // Extract and set Geltungsbereich from territory data
-        $territory = $procedure->getSettings()->getTerritory();
-        if (null === $territory || '' === trim($territory)) {
-            $this->logger->warning('XBeteiligung: Procedure has no territory data - Geltungsbereich will be missing in message', [
-                'procedureId' => $procedure->getId(),
-                'procedureName' => $procedure->getName()
-            ]);
-        }
-        $geltungsbereich = $this->extractOriginalGeltungsbereichFromTerritory($territory);
-        $participationType->setGeltungsbereich($geltungsbereich);
+        $participationType->setGeltungsbereich($this->resolveGeltungsbereich($procedure, $participationType));
 
         $participationType->setBeteiligungOeffentlichkeit($this->generatePublicParticipationType($procedure, $participationType));
         $participationType->setBeteiligungTOEB($this->generateInstitutionParticipationType($procedure, $participationType));
@@ -501,8 +497,9 @@ class XBeteiligungService
         $participationType->setDurchgang($iteration);
         $participationType->setAnlagen($this->planningDocumentsLinkCreator->getPlanningDocuments($procedure));
 
-        // In rog we have currently no "Geltungsbereich zeichnen" option under "Planungsdokumente und Planzeichnung".
-        $participationType->setGeltungsbereich('');
+        // In rog we have currently no "Geltungsbereich zeichnen" option under "Planungsdokumente und Planzeichnung",
+        // see resolveGeltungsbereich() for the fallbacks.
+        $participationType->setGeltungsbereich($this->resolveGeltungsbereich($procedure, $participationType) ?? '');
         // *************************************************************************************************************
 
         $participationType->setBeteiligungOeffentlichkeit($this->generatePublicParticipationType($procedure, $participationType));
@@ -524,8 +521,8 @@ class XBeteiligungService
             )
         );
 
-        // no Geltungsbereich zeichnen option in Planfeststellung yet
-        $participationType->setGeltungsbereich('');
+        // no Geltungsbereich zeichnen option in Planfeststellung yet, see resolveGeltungsbereich() for the fallbacks
+        $participationType->setGeltungsbereich($this->resolveGeltungsbereich($procedure, $participationType) ?? '');
 
         $participationType->setBeteiligungOeffentlichkeit($this->generatePublicParticipationType($procedure, $participationType));
         $participationType->setBeteiligungTOEB($this->generateInstitutionParticipationType($procedure, $participationType));
@@ -1198,6 +1195,173 @@ class XBeteiligungService
                 'messageType' => $messageType,
                 'error' => $e->getMessage()
             ]);
+            return null;
+        }
+    }
+
+    /**
+     * Determine the Geltungsbereich (WGS84 GeoJSON geometry) for outgoing messages.
+     *
+     * Order of precedence:
+     * 1. the drawn territory,
+     * 2. the location point ("Ortsbezug in der Karte"), as small square around the point,
+     * 3. if a WMS url for the area (flaechenabgrenzungUrl) is part of the message: the map extent the WMS url
+     *    was built from, as rough rectangle (a WMS carries no coordinates the receiving portal could use).
+     *
+     * The fallbacks 2 and 3 are interim: K3 marks a procedure without any location as invalid, so a rough
+     * location is sent until the Cockpit sends the Verortung itself. The map extent can be the default extent
+     * of the procedure and is therefore not the real plan area.
+     *
+     * @param BeteiligungKommunalType|BeteiligungRaumordnungType|BeteiligungPlanfeststellungType $participationType
+     */
+    private function resolveGeltungsbereich(ProcedureInterface $procedure, mixed $participationType): ?string
+    {
+        $territory = $procedure->getSettings()->getTerritory();
+        $geltungsbereich = $this->extractOriginalGeltungsbereichFromTerritory($territory);
+        if (null !== $geltungsbereich) {
+            return $geltungsbereich;
+        }
+
+        $geltungsbereich = $this->buildGeltungsbereichFallbackFromLocationPoint($procedure);
+        if (null !== $geltungsbereich) {
+            $this->logger->info('XBeteiligung: Procedure has no territory - using location point as Geltungsbereich', [
+                'procedureId' => $procedure->getId(),
+            ]);
+
+            return $geltungsbereich;
+        }
+
+        $wmsUrl = $participationType->getFlaechenabgrenzungUrl();
+        $hasWmsUrl = null !== $wmsUrl && '' !== $wmsUrl;
+        $geltungsbereich = $hasWmsUrl ? $this->buildGeltungsbereichFallbackFromMapExtent($procedure) : null;
+        if (null !== $geltungsbereich) {
+            $this->logger->info('XBeteiligung: Procedure has no territory and no location point - using map extent of the WMS url as Geltungsbereich', [
+                'procedureId' => $procedure->getId(),
+            ]);
+
+            return $geltungsbereich;
+        }
+
+        $this->logger->warning(
+            'XBeteiligung: Procedure has no territory, no location point and no '.($hasWmsUrl ? 'usable map extent' : 'WMS url').' - Geltungsbereich will be missing in message',
+            [
+                'procedureId' => $procedure->getId(),
+                'procedureName' => $procedure->getName(),
+            ]
+        );
+
+        return null;
+    }
+
+    /**
+     * Build a rectangle polygon (WGS84 GeoJSON geometry) from the procedure map extent.
+     *
+     * The map extent is stored as "minX,minY,maxX,maxY" in EPSG:3857.
+     */
+    private function buildGeltungsbereichFallbackFromMapExtent(ProcedureInterface $procedure): ?string
+    {
+        $coordinates = $this->parseNumericList($procedure->getSettings()->getMapExtent(), 4);
+        if (null === $coordinates) {
+            return null;
+        }
+
+        [$west, $south, $east, $north] = $coordinates;
+
+        return $this->buildWgs84RectangleFromEpsg3857(
+            min($west, $east),
+            min($south, $north),
+            max($west, $east),
+            max($south, $north),
+            $procedure
+        );
+    }
+
+    /**
+     * Build a small square polygon (WGS84 GeoJSON geometry) around the location point of the procedure
+     * ("Ortsbezug in der Karte"), as the message has no field for a single point.
+     *
+     * The point is stored as "x,y" in EPSG:3857.
+     */
+    private function buildGeltungsbereichFallbackFromLocationPoint(ProcedureInterface $procedure): ?string
+    {
+        $point = $this->parseNumericList($procedure->getSettings()->getCoordinate(), 2);
+        if (null === $point) {
+            return null;
+        }
+
+        [$x, $y] = $point;
+
+        return $this->buildWgs84RectangleFromEpsg3857(
+            $x - self::LOCATION_POINT_HALF_SIZE,
+            $y - self::LOCATION_POINT_HALF_SIZE,
+            $x + self::LOCATION_POINT_HALF_SIZE,
+            $y + self::LOCATION_POINT_HALF_SIZE,
+            $procedure
+        );
+    }
+
+    /**
+     * @return list<float>|null the floats of a comma separated list or null if it does not consist of exactly
+     *                          $expectedCount finite numbers
+     */
+    private function parseNumericList(mixed $value, int $expectedCount): ?array
+    {
+        if (!is_string($value) || '' === trim($value)) {
+            return null;
+        }
+
+        $parts = explode(',', $value);
+        if ($expectedCount !== count($parts) || count(array_filter($parts, 'is_numeric')) !== $expectedCount) {
+            return null;
+        }
+
+        $numbers = array_map('floatval', $parts);
+        if ([] !== array_filter($numbers, static fn (float $number): bool => !is_finite($number))) {
+            // is_numeric accepts values like 1e400, which become INF
+            return null;
+        }
+
+        return $numbers;
+    }
+
+    /**
+     * Build a closed rectangle polygon from EPSG:3857 bounds and return it as WGS84 GeoJSON geometry.
+     */
+    private function buildWgs84RectangleFromEpsg3857(
+        float $minX,
+        float $minY,
+        float $maxX,
+        float $maxY,
+        ProcedureInterface $procedure
+    ): ?string {
+        if ($minX === $maxX || $minY === $maxY) {
+            return null;
+        }
+
+        foreach ([$minX, $minY, $maxX, $maxY] as $coordinate) {
+            if (abs($coordinate) > self::EPSG3857_MAX_COORDINATE) {
+                return null;
+            }
+        }
+
+        try {
+            return $this->convertEpsg3857GeometryToWgs84Json([
+                'type'        => 'Polygon',
+                'coordinates' => [[
+                    [$minX, $minY],
+                    [$maxX, $minY],
+                    [$maxX, $maxY],
+                    [$minX, $maxY],
+                    [$minX, $minY],
+                ]],
+            ]);
+        } catch (Throwable $e) {
+            // a failing fallback must never prevent the message from being sent
+            $this->logger->error('XBeteiligung: Failed to build Geltungsbereich fallback geometry', [
+                'procedureId' => $procedure->getId(),
+                'error' => $e->getMessage(),
+            ]);
+
             return null;
         }
     }
