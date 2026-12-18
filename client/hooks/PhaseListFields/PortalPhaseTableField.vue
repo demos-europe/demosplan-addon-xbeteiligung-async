@@ -22,10 +22,10 @@ All rights reserved
       id="portalPhase"
       :allow-empty="false"
       :options="options"
-      :value="selectedOption"
+      :model-value="selectedOption"
       label="label"
       track-by="value"
-      @input="handleSelect"
+      @update:model-value="handleSelect"
     />
   </div>
 

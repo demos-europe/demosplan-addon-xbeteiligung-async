@@ -1,13 +1,18 @@
 # Changelog
 
 ## UNRELEASED
+- **refactor DPLAN-15761**: BREAKING: portal phase select uses `modelValue`/`update:modelValue` (vue 3 migration); requires demosplan-ui with the updated DpMultiselect (demosplan-ui#1662) and the corresponding core changes (demosplan-core#7236)
+
 ## v0.84 (2026-12-15)
 - **fix**: outgoing messages without a drawn territory no longer have an empty Geltungsbereich: the location point ("Ortsbezug in der Karte") is sent as small square; if there is none and a WMS url is sent, the map extent of the procedure is sent as rectangle. Raumordnung and Planfeststellung messages use the same rule
+
 ## v0.83 (2026-12-14)
 - **fix DPLAN-18755**: outgoing procedure messages now include the planning documents of all enabled file and paragraph categories; before, only the last category of each type was sent. A newly uploaded document is listed only under its own category. A link to a paragraph category is only sent if the category has paragraphs
 - **fix ado-59375**: categories restricted to certain institutions are no longer sent to K3, so they cannot become visible to the public; restricting or releasing a category sends an update message
+
 ## v0.82 (2026-11-27)
 - **feat DPLAN-18448**: planId field in the procedure settings; changing it sends an update message to K3; the beteiligungsID is now the procedure id. Requires the core support for saving the fields of the extra fields hook on the procedure settings page
+
 ## v0.81 (2026-11-18)
 - fix ado-56359: links in outgoing messages (procedure URL, planning documents, statement detail) now point to the host of the procedure's customer instead of `localhost` when the message is created by the worker; requires demosplan-addon with `CustomerUrlGeneratorInterface`
 
