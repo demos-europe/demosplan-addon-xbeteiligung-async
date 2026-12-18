@@ -1,6 +1,7 @@
 # Changelog
 
 ## UNRELEASED
+- **refactor DPLAN-15761**: BREAKING: portal phase select uses `modelValue`/`update:modelValue` (vue 3 migration); requires demosplan-ui with the updated DpMultiselect (demosplan-ui#1662) and the corresponding core changes (demosplan-core#7236)
 ## v0.82 (2026-11-27)
 - **feat DPLAN-18448**: planId field in the procedure settings; changing it sends an update message to K3; the beteiligungsID is now the procedure id. Requires the core support for saving the fields of the extra fields hook on the procedure settings page
 ## v0.81 (2026-11-18)
