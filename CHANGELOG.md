@@ -1,6 +1,8 @@
 # Changelog
 
 ## UNRELEASED
+
+## v0.85 (2026-12-18)
 - **refactor DPLAN-15761**: BREAKING: portal phase select uses `modelValue`/`update:modelValue` (vue 3 migration); requires demosplan-ui with the updated DpMultiselect (demosplan-ui#1662) and the corresponding core changes (demosplan-core#7236)
 
 ## v0.84 (2026-12-15)
